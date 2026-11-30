@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt,QRectF,QPointF,QEvent,QUrl,QTimer
 from PySide6.QtGui import QPainter,QColor,QPen,QDesktopServices
 from PySide6.QtWidgets import QWidget,QLabel,QVBoxLayout,QHBoxLayout,QTabWidget,QScrollArea,QFrame,QStackedWidget,QApplication,QToolButton
 from compact_bubble import font,FONT_CSS,source_button,Announcement,action_button
+from reset_credits import credit_view,expiry_lines
 from reset_watch import pending_reset,schedule_text,account_reset_text,local_time,SOURCE_URL
 from ring_widgets import draw_metric_icon
 from quota_summary_data import quota_items,today_tokens
@@ -120,7 +121,7 @@ class DetailsTabs(QTabWidget):
             'QScrollBar::handle:vertical{background:#cfc0de;border-radius:4px;min-height:24px;}'
             'QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}'
             'QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}')
-        quota=self.page('quota','额度详情');tokens=self.page('tokens','Token明细');reset=self.page('reset','重置公告');legend=self.page('legend','使用说明');more=self.page('more','更多说明')
+        quota=self.page('quota','额度详情');tokens=self.page('tokens','Token明细');reset=self.page('reset','重置详情');legend=self.page('legend','使用说明');more=self.page('more','更多说明')
         self.tabBar().setTabVisible(3,False);self.tabBar().setTabVisible(4,False)
         help_button=DetailInfoButton(self);self.help_button=help_button;help_button.setObjectName('detail_help');help_button.setFixedSize(22,22)
         help_button.setFocusPolicy(Qt.FocusPolicy.NoFocus);help_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -150,6 +151,14 @@ class DetailsTabs(QTabWidget):
             if snapshot.get('partial'):tokens.addWidget(detail_label('部分日志暂不可读，统计可能不完整。',10,True))
         tokens.addWidget(detail_label('柱显示用量，线显示回合均速。\n均速包含思考、工具和等待，不代表纯生成速度。',10,True))
         tokens.addWidget(detail_label('输入包含缓存，输出包含推理，不重复相加。',10,True))
+        balance=credit_view(bubble.reset_credits)
+        count=balance['count']
+        subtitle='Codex 账户 / 到期按本机时间' if balance['groups'] else 'Codex 账户'
+        reset.addWidget(DetailRow('可用重置',subtitle,'—' if count is None else f'{count} 次'))
+        for line in expiry_lines(balance,include_year=True):
+            reset.addWidget(detail_label(line,11))
+        if count is None:
+            reset.addWidget(detail_label('账户暂未返回可用次数',10,True))
         pending=pending_reset(bubble.reset_snapshot)
         from reset_presentation import reset_view
         view=reset_view(bubble.reset_snapshot,getattr(bubble,'reset_error_details',None) or bubble.reset_feed_error)

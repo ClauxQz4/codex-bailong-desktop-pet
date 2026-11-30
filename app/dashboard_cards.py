@@ -73,17 +73,18 @@ class CardDeck(QWidget):
     reset_details_requested=Signal()
     refresh_requested=Signal(str)
     token_range_changed=Signal(str)
-    def __init__(self,page,snapshot,reset_snapshot,error,busy,parent=None,token_busy=False,token_range="all",expanded=False):
+    def __init__(self,page,snapshot,reset_snapshot,error,busy,parent=None,token_busy=False,token_range="all",expanded=False,reset_credits=None):
         super().__init__(parent);self.setObjectName('side_card_deck');self.setFixedHeight(105 if expanded else DASH_HEIGHT)
         self.expanded=expanded
         self.page=page;self.snapshot=snapshot;self.reset_snapshot=reset_snapshot;self.error=error;self.reset_busy=busy;self.token_busy=token_busy;self.token_range=token_range;self.pages={}
+        self.reset_credits=reset_credits
         layout=QVBoxLayout(self);layout.setContentsMargins(*(9,8,9,8) if expanded else (5,2,4,2));layout.setSpacing(0)
         tabs=DeckTabs();self.tabs=tabs;tabs.setFixedHeight(19 if expanded else 20);row=QHBoxLayout(tabs);row.setContentsMargins(0,0,0,0);row.setSpacing(1 if expanded else 3)
         for key,text in [('tokens','Token'),('reset','重置')]:
             button=QToolButton();button.setObjectName('card_'+key);button.setText(text);button.setCheckable(True);button.setChecked(page==key);button.setFocusPolicy(Qt.FocusPolicy.NoFocus);button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly);button.setFont(font(10 if expanded else 12,not expanded))
             button.setFixedSize(QFontMetrics(button.font()).horizontalAdvance(text)+10 if expanded else 45 if key=='tokens' else 35,19 if expanded else 20)
-            button.setToolTip('Token用量柱状图与今日小时曲线' if key=='tokens' else ('有重置公告待落实，点击查看' if reset_has_priority(reset_snapshot) else '查看额外重置公告'))
+            button.setToolTip('Token用量柱状图与今日小时曲线' if key=='tokens' else ('有重置公告待落实，点击查看' if reset_has_priority(reset_snapshot) else '查看可用重置次数和额外重置公告'))
             accent='#75618d'
             set_theme_style(button,'QToolButton{'+FONT_CSS+'font-size:'+('10' if expanded else '12')+'px;color:'+accent+';border:0;border-radius:5px;padding:1px;background:transparent;}QToolButton:hover:!checked{background:#f1ecf6;}')
             button.clicked.connect(lambda checked=False,k=key:self.selected.emit(k));row.addWidget(button,1);tabs.buttons[key]=button
@@ -97,8 +98,9 @@ class CardDeck(QWidget):
             self.range_menu.currentIndexChanged.connect(lambda _:self.token_range_changed.emit(self.range_menu.currentData()))
             row.addStretch(1);row.addWidget(self.range_menu)
         self.stack=QStackedWidget();self.stack.setFixedHeight(70 if expanded else 78);layout.addWidget(self.stack);self.set_page(page,False)
-    def refresh_held_plot(self,snapshot,reset_snapshot,error):
+    def refresh_held_plot(self,snapshot,reset_snapshot,error,reset_credits=None):
         self.snapshot=snapshot;self.reset_snapshot=reset_snapshot;self.error=error
+        self.reset_credits=reset_credits
         plot=self.pages['tokens'].plot
         plot.set_data(snapshot,self.token_range)
         reset=self.pages.pop('reset',None)
@@ -110,7 +112,7 @@ class CardDeck(QWidget):
     def set_page(self,page,animate=True):
         self.page=page
         if page not in self.pages:
-            content=Announcement(self.reset_snapshot,self.error,self.reset_busy,with_refresh=False,dense=True) if page=='reset' else TokenChartCard(self.snapshot,period=self.token_range,expanded=self.expanded)
+            content=Announcement(self.reset_snapshot,self.error,self.reset_busy,with_refresh=False,dense=True,credits=self.reset_credits) if page=='reset' else TokenChartCard(self.snapshot,period=self.token_range,expanded=self.expanded)
             if page=='tokens':content.rangeChanged.connect(self.token_range_changed.emit)
             else:content.expand.connect(self.reset_details_requested.emit)
             content.setFixedHeight(self.stack.height());self.pages[page]=content;self.stack.addWidget(content)

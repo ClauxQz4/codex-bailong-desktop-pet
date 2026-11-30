@@ -462,6 +462,7 @@ class CompactBubble(Bubble):
         self.setFont(font(12));set_theme_style(self,'QLabel{'+FONT_CSS+'font-weight:500;color:#393343;font-size:12px;background:transparent;}')
         self.windows=[];self.status='已启动，正在连接 Codex…';self._speech_text='';self.heading='白龙 · Codex 桌面伙伴'
         self.quota_caption='额度加载中…';self.reset_snapshot=None;self.reset_feed_error=False;self.reset_error_details=None
+        self.reset_credits=None
         self.show_quota=True;self.enabled=True;self.expanded=False
         self.bubble_mode='auto';self.auto_compact=False;self._minimal_normal_open=False;self._last_compact_surface=None
         self.last_task_update=time.monotonic();self.codex_open=None
@@ -841,7 +842,7 @@ class CompactBubble(Bubble):
         import json
         snapshot=self.token_snapshot
         tokens=None if snapshot is None else {key:snapshot.get(key) for key in ('unavailable','all_total','total','partial')}
-        return json.dumps((self.windows,self.quota_caption,tokens,self.reset_snapshot,self.reset_feed_error,self.reset_error_details),sort_keys=True,ensure_ascii=False,default=str)
+        return json.dumps((self.windows,self.quota_caption,tokens,self.reset_snapshot,self.reset_credits,self.reset_feed_error,self.reset_error_details),sort_keys=True,ensure_ascii=False,default=str)
     def _status_header(self):
         header=self._status_headers.get(self.expanded)
         if header is None:
@@ -988,13 +989,13 @@ class CompactBubble(Bubble):
             if deck is not None and (deck.page!=self.dashboard_page or deck.token_range!=self.token_range):
                 deck.deleteLater();deck=None
             if deck is None:
-                deck=CardDeck(self.dashboard_page,self.token_snapshot,self.reset_snapshot,self.reset_error_details or self.reset_feed_error,self.reset_busy,parent=cards,token_busy=self.token_busy,token_range=self.token_range,expanded=self.expanded)
+                deck=CardDeck(self.dashboard_page,self.token_snapshot,self.reset_snapshot,self.reset_error_details or self.reset_feed_error,self.reset_busy,parent=cards,token_busy=self.token_busy,token_range=self.token_range,expanded=self.expanded,reset_credits=self.reset_credits)
                 deck.reset_details_requested.connect(self.show_reset_details)
                 deck.selected.connect(self.select_dashboard)
                 deck.token_range_changed.connect(self.select_token_range)
                 self._deck_cache[self.expanded]=deck
             if deck is not None and getattr(getattr(deck.content,'plot',None),'_hold_hover_layout',False):
-                deck.refresh_held_plot(self.token_snapshot,self.reset_snapshot,self.reset_error_details or self.reset_feed_error)
+                deck.refresh_held_plot(self.token_snapshot,self.reset_snapshot,self.reset_error_details or self.reset_feed_error,self.reset_credits)
             self.deck=deck;deck.set_surface_scale(self.card_pixels);deck.setFixedWidth(right_width)
             row.addWidget(deck,1,Qt.AlignmentFlag.AlignTop);deck.show()
             daily=self.today_tokens_card
@@ -1022,6 +1023,7 @@ class CompactBubble(Bubble):
                     now=time.time();due=[(int(now//60)+1)*60]
                     pending=pending_reset(self.reset_snapshot)
                     stamps=[w.get('resetsAt') for w in self.windows]+([pending.get('scheduled')] if pending else [])
+                    if self.reset_credits:stamps.extend(self.reset_credits['deadlines'])
                     due.extend(stamp for value in stamps if (stamp:=epoch(value)) is not None and stamp>now)
                     self._details_cache_until=min(due)
                 self.details_tabs=self._details_cache

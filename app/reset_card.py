@@ -1,4 +1,4 @@
-"""One countdown visual for the small reset deck and expanded details."""
+"""Available account resets alongside the public announcement countdown."""
 from theme_registry import color as theme_color
 import math
 import time
@@ -7,14 +7,16 @@ from PySide6.QtGui import QPainter,QPen,QColor,QFontMetrics,QDesktopServices
 from PySide6.QtWidgets import QWidget
 from typography import ui_font
 from ui_theme import INK,MUTED,PRIMARY,SELECTED,PANEL,DANGER
+from reset_credits import credit_view,expiry_lines
 from reset_presentation import reset_view
 from reset_watch import SOURCE_URL
 
 class ResetCard(QWidget):
     refresh_requested=Signal()
     expand=Signal()
-    def __init__(self,snapshot,error,busy=False,parent=None,with_refresh=True,dense=False,clock=None):
+    def __init__(self,snapshot,error,busy=False,parent=None,with_refresh=True,dense=False,clock=None,credits=None):
         super().__init__(parent);self.snapshot=snapshot;self.error=error;self.dense=dense;self.clock=clock or time.time
+        self.credits=credits;self.balance={}
         self.setObjectName('reset_countdown');self.setFixedHeight(78 if dense else 96)
         self.hovered=False;self.pressed=False;self.focus_visible=False;self.view={};self.refresh_button=None;self.source_button=None
         self.setCursor(Qt.CursorShape.PointingHandCursor if dense else Qt.CursorShape.ArrowCursor)
@@ -31,13 +33,25 @@ class ResetCard(QWidget):
             self.refresh_button.setEnabled(not busy);self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.refresh_time()
     def refresh_time(self):
-        fresh=reset_view(self.snapshot,self.error,self.clock());changed=any(fresh[k]!=self.view.get(k) for k in fresh if k!='next_change');self.view=fresh
+        now=self.clock()
+        fresh=reset_view(self.snapshot,self.error,now)
+        balance=credit_view(self.credits,now)
+        changed=balance!=self.balance or any(fresh[k]!=self.view.get(k) for k in fresh if k!='next_change')
+        self.view=fresh;self.balance=balance
+        count=balance['count']
+        self.credit_text='—' if count is None else f'{count} 次'
         if changed:
-            self.setAccessibleName(fresh['title']+'；'+fresh['eyebrow']+' '+fresh['display']+('；点击查看公告详情' if self.dense else ''))
-            self.setAccessibleDescription(fresh['description']);self.setToolTip(fresh['description']);self.update()
+            heading='可用重置 '+self.credit_text
+            self.setAccessibleName(heading+'；'+fresh['title']+'；'+fresh['eyebrow']+' '+fresh['display']+('；点击查看重置详情' if self.dense else ''))
+            lines=[heading,*expiry_lines(balance)]
+            if balance['groups']:lines.append('到期时间为本机时间')
+            description='\n'.join((*lines,fresh['description']))
+            self.setAccessibleDescription(description);self.setToolTip(description);self.update()
         self.timer.stop()
-        if self.isVisible() and fresh['next_change'] is not None:
-            self.timer.start(max(25,min(60000,math.ceil(fresh['next_change']*1000))))
+        expiry=balance['next_change']
+        delays=[delay for delay in (fresh['next_change'],expiry-now if expiry is not None else None) if delay is not None]
+        if self.isVisible() and delays:
+            self.timer.start(max(25,min(60000,math.ceil(min(delays)*1000))))
     def showEvent(self,event):super().showEvent(event);self.refresh_time()
     def hideEvent(self,event):self.timer.stop();self.hovered=False;self.pressed=False;super().hideEvent(event)
     def resizeEvent(self,event):
@@ -96,9 +110,17 @@ class ResetCard(QWidget):
         v=self.view;left=5 if self.dense else 0;available=max(1,self.width()-left-(4 if self.dense else 0))
         p.setFont(ui_font(10 if self.dense else 11,True));p.setPen(QColor(theme_color(MUTED)))
         reserved=22 if self.refresh_button else 0
+        line_width=max(0,available-reserved)
+        metrics=QFontMetrics(p.font())
+        credits=metrics.elidedText('可用 '+self.credit_text,Qt.TextElideMode.ElideRight,line_width)
+        credit_width=metrics.horizontalAdvance(credits)
+        title_width=max(0,line_width-credit_width-5)
         title='预计最晚还有' if self.dense and v['phase']=='scheduled' and v['eyebrow']=='预计还有' else v['eyebrow']
-        eyebrow=QFontMetrics(p.font()).elidedText(title,Qt.TextElideMode.ElideRight,int(available-reserved))
-        p.drawText(QRectF(left,0,available-reserved,19),Qt.AlignmentFlag.AlignVCenter,eyebrow)
+        if metrics.horizontalAdvance(title)>title_width:title=v['eyebrow']
+        eyebrow=metrics.elidedText(title,Qt.TextElideMode.ElideRight,title_width)
+        p.drawText(QRectF(left,0,title_width,19),Qt.AlignmentFlag.AlignVCenter,eyebrow)
+        p.setPen(QColor(theme_color(INK if self.balance['count'] is not None else MUTED)))
+        p.drawText(QRectF(left+line_width-credit_width,0,credit_width,19),Qt.AlignmentFlag.AlignVCenter,credits)
         p.setPen(QColor(theme_color(DANGER if v['phase'] in ('pending','unavailable') else INK)))
         for text,face,point in self.text_runs():p.setFont(face);p.drawText(point,text)
         p.setFont(ui_font(10 if self.dense else 11,True));p.setPen(QColor(theme_color(MUTED)))

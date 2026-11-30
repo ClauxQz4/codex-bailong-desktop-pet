@@ -10,6 +10,7 @@ from PySide6.QtGui import QImage, QPixmap, QPainter, QRegion, QCursor
 from PySide6.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QProgressBar, QMenu, QMessageBox, QProgressDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from quota import read_quota, quota_windows
+from reset_credits import parse_reset_credits
 from version import VERSION
 from typography import FONT_CSS
 
@@ -28,10 +29,14 @@ def clamp_position(position,size,area):
 class QuotaWorker(QThread):
     ready=Signal(object)
     failed=Signal(object)
+    resetCreditsReady=Signal(object)
     def __init__(self,parent=None,manual=False):
         super().__init__(parent);self.cancel=threading.Event();self.manual=manual
     def run(self):
-        try: self.ready.emit(quota_windows(read_quota(cancel=self.cancel,manual=self.manual)))
+        try:
+            result=read_quota(cancel=self.cancel,manual=self.manual)
+            self.resetCreditsReady.emit(parse_reset_credits(result))
+            self.ready.emit(quota_windows(result))
         except Exception as error: self.failed.emit(error)
 
 class Bubble(QWidget):

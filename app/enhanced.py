@@ -585,6 +585,7 @@ class EnhancedPet(Pet):
         self.bubble.set_quota_busy(True)
         try:
             self.worker=QuotaWorker(self,manual=manual)
+            self.worker.resetCreditsReady.connect(self.on_reset_credits)
             self.worker.ready.connect(self.quota_ready)
             self.worker.failed.connect(self.quota_failed)
             self.worker.finished.connect(self.worker.deleteLater)
@@ -594,6 +595,9 @@ class EnhancedPet(Pet):
             self.bubble.set_quota_busy(False);self.worker=None
             return None
         return run
+
+    def on_reset_credits(self,credits):
+        self.bubble.reset_credits=credits
 
     def quota(self):
         self._interaction_sound=True
