@@ -2,6 +2,21 @@
 import math
 import time
 from reset_watch import pending_reset,locally_reset,epoch,local_time,schedule_text
+from reset_credits import format_local_time
+
+
+def schedule_caption(snapshot,view):
+    """Keep the announcement time on the same local clock as credit expiry."""
+    phase=view['phase']
+    if phase=='scheduled':
+        stamp=epoch((pending_reset(snapshot) or {}).get('scheduled'))
+        lead='上次预计' if view['eyebrow'].startswith('上次') else '预计'
+        try:return lead+' '+format_local_time(stamp)
+        except (TypeError,OSError,OverflowError,ValueError):return '安排时间待定'
+    return {
+        'loading':'安排查询中', 'unavailable':'安排暂不可用', 'empty':'暂无重置安排',
+        'undated':'安排时间待定', 'pending':'安排待确认', 'local_reset':'到账来源待确认',
+    }[phase]
 
 def reset_view(snapshot,error=False,now=None):
     now=time.time() if now is None else now

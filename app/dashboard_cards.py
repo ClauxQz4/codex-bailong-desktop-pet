@@ -1,6 +1,6 @@
 """Quota rings and a switchable token-chart/reset card."""
 from settings_controls import play_animation
-from theme_registry import color as theme_color
+from theme_registry import color as theme_color,mix,palette
 from theme_runtime import set_theme_style,theme_style_source
 import calendar
 import math
@@ -16,10 +16,15 @@ from ui_theme import STATUS_MODULE_RADIUS
 
 DASH_HEIGHT=102
 
-def paint_deck_surface(p,rect):
+def paint_deck_surface(p,rect,outlined=False):
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     radius=STATUS_MODULE_RADIUS
-    p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(theme_color('#f5f2f7')));p.drawRoundedRect(rect,radius,radius)
+    p.setPen(Qt.PenStyle.NoPen)
+    if outlined:
+        colors=palette()
+        p.setPen(QPen(QColor(mix(colors['panel'],colors['border'],.55)),1))
+        rect=rect.adjusted(.5,.5,-.5,-.5)
+    p.setBrush(QColor(theme_color('#f5f2f7')));p.drawRoundedRect(rect,radius,radius)
 
 def ring_color(window):
     if window.get('remaining') is not None and window['remaining']<=15:return QColor(theme_color('#a37688'))
@@ -52,7 +57,8 @@ class DeckTabs(QWidget):
         self.layout().activate();self.page=page;target=QRectF(self.buttons[page].geometry())
         self.animation.stop();self._from=QRectF(self.pill);self._to=target
         if animate and self.isVisible() and not self.pill.isEmpty():play_animation(self.animation)
-        else:self.pill=target;self.update()
+        else:self.pill=target
+        self.update()
         for key,button in self.buttons.items():button.setChecked(key==page)
     def _advance(self,f):
         a,z=self._from,self._to;old=self.pill
@@ -66,7 +72,15 @@ class DeckTabs(QWidget):
         if self.buttons:self.pill=QRectF(self.buttons[self.page].geometry())
         super().hideEvent(event)
     def paintEvent(self,event):
-        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(theme_color('#eae3f1')));p.drawRoundedRect(self.pill,5,5)
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pill=self.pill
+        if self.page=='reset' and self.buttons:
+            colors=palette()
+            shell=QRectF(self.buttons['tokens'].geometry().united(self.buttons['reset'].geometry()))
+            p.setPen(QPen(QColor(mix(colors['panel'],colors['border'],.55)),1));p.setBrush(QColor(colors['surface']))
+            p.drawRoundedRect(shell.adjusted(.5,.5,-.5,-.5),6,6)
+            pill=pill.adjusted(1,1,-1,-1)
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(theme_color('#eae3f1')));p.drawRoundedRect(pill,5,5)
 
 class CardDeck(QWidget):
     selected=Signal(str)
@@ -117,8 +131,9 @@ class CardDeck(QWidget):
             else:content.expand.connect(self.reset_details_requested.emit)
             content.setFixedHeight(self.stack.height());self.pages[page]=content;self.stack.addWidget(content)
         self.content=self.pages[page];self.stack.setCurrentWidget(self.content);self.tabs.select(page,animate)
+        self.update()
         if self.expanded:self.range_menu.setVisible(page=='tokens')
         if page=='tokens' and animate:self.content.plot.begin_reveal();self.content.plot.start_reveal()
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_deck_surface(p,QRectF(self.rect()))
+        paint_deck_surface(p,QRectF(self.rect()),outlined=self.page=='reset')
