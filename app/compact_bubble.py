@@ -12,6 +12,7 @@ from panel_transition import PanelTransition
 from surface_morph import PANEL_RADIUS
 from codex_wordmark import CodexWordmarkButton
 from status_indicator import StatusIndicator
+from task_status_hint import TaskStatusHint
 from refresh_indicator import RefreshButton
 from hover_hints import HeaderHints
 from pet import Bubble
@@ -155,7 +156,7 @@ class StatusScroller(QLabel):
     expand=Signal()
     conversationRequested=Signal(str)
     heightChanged=Signal()
-    def __init__(self,width,parent=None):
+    def __init__(self,width,parent=None,*,task_row=False):
         super().__init__('',parent);self.setFixedWidth(width);self.setFont(font(12));self.setTextFormat(Qt.TextFormat.PlainText)
         self.setCursor(Qt.CursorShape.PointingHandCursor);self.line_height=max(18,QFontMetrics(self.font()).height()+2)
         self.full=False;self.current='';self.incoming='';self.pending=None;self.progress=1.;self.initialized=False
@@ -168,6 +169,7 @@ class StatusScroller(QLabel):
         self.animation=QVariantAnimation(self);self.animation.setDuration(300);self.animation.setStartValue(0.);self.animation.setEndValue(1.)
         self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic);self.animation.valueChanged.connect(self._advance);self.animation.finished.connect(self._finish)
         self._from_height=self._to_height=self.line_height;self._scroll_distance=self.line_height+4
+        self.task_hint=TaskStatusHint(self) if task_row else None
         self.setFixedHeight(self.line_height)
     # QLabel's cached text hint does not describe our animated viewport. The
     # outer layout must follow its current height, not a previous two-line hint.
@@ -219,7 +221,7 @@ class StatusScroller(QLabel):
         for index,(sid,text) in enumerate(items):
             row=self.rows.get(sid)
             if row is None:
-                row=StatusScroller(self.width(),self);row.single_line=True
+                row=StatusScroller(self.width(),self,task_row=True);row.single_line=True
                 row.expand.connect(self.expand.emit);row.conversationRequested.connect(self.conversationRequested.emit);self.rows[sid]=row
                 start[sid]=index*row_stride
                 row.move(0,start[sid])
@@ -261,6 +263,10 @@ class StatusScroller(QLabel):
     def set_status(self,text,full=False):
         changed_mode=self.full!=full;self.full=full
         same=text==self.text();super().setText(text);self.setToolTip(text);self.setAccessibleName('Codex 状态：'+text)
+        if self.task_hint is not None:
+            if not self.initialized or changed_mode:self._height(text)
+            self.initialized=True;self.current=self.incoming=text
+            self.task_hint.set_status(self.conversation_state,text);self.update();return
         if not self.initialized or changed_mode or not self.isVisible():
             self.animation.stop();self.current=self.incoming=text;self.pending=None;self.progress=1.;self.initialized=True;self._height(text);self.update();return
         if same:return
@@ -292,9 +298,18 @@ class StatusScroller(QLabel):
         return -self.progress*distance,(1-self.progress)*distance
     def hideEvent(self,event):
         self.name_hovered=False;self.name_pressed=False
+        if self.task_hint is not None:self.task_hint.hide()
         for row in self.rows.values():
             row.animation.stop();row.current=row.incoming=row.text();row.pending=None;row.progress=1.
         super().hideEvent(event)
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.task_hint is not None:self.task_hint.show()
+    def motion_policy_changed(self):
+        if self.task_hint is not None:
+            self.task_hint.sync();self.update(self.task_hint_rect().toAlignedRect())
+    def task_hint_rect(self):
+        return self.transition_regions()['detail']
     def paintEvent(self,event):
         p=QPainter(self);p.setClipRect(0,0,self.width()-(30 if self.extra else 0),self.height());p.setFont(self.font());p.setPen(theme_color(INK))
         # Expanded status uses the card surface too; only completion and name
@@ -316,6 +331,8 @@ class StatusScroller(QLabel):
             p.setFont(title_font);p.setPen(QColor(palette()['ink' if self.name_pressed else 'accentText']))
             p.drawText(QRectF(5+offset,offset,self.title_width,self.height()),Qt.AlignmentFlag.AlignVCenter,self.short_title)
             p.setPen(QColor(theme_color('#c1b4cc')));p.drawLine(left-5,5,left-5,self.height()-5)
+        if self.task_hint is not None:
+            self.task_hint.paint(p,self.task_hint_rect());return
         p.setFont(self.font());p.setPen(theme_color(INK));p.setClipRect(left,0,max(0,self.width()-left-(30 if self.extra else 0)),self.height())
         def draw(text,y):
             for i,line in enumerate(self.lines_for(text)):p.drawText(QRectF(left,y+i*self.line_height,self.width()-left,self.line_height),Qt.AlignmentFlag.AlignVCenter,line)
@@ -350,14 +367,17 @@ class StatusScroller(QLabel):
         tagrect=QRectF(self.width()-tw,5,tw,16)
         p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(colors['selected']));p.drawRoundedRect(tagrect,4,4)
         p.setPen(QColor(colors['accentText']));p.drawText(tagrect,Qt.AlignmentFlag.AlignCenter,tag)
-        p.save();p.setClipRect(bounds['detail']);p.setFont(font(11));p.setPen(QColor(colors['muted']))
-        def draw(text,offset):
-            text=QFontMetrics(p.font()).elidedText(text.replace('\n',' '),Qt.TextElideMode.ElideRight,max(1,self.width()-2))
-            p.drawText(bounds['detail'].translated(0,offset),Qt.AlignmentFlag.AlignVCenter,text)
-        if self.animation.state()==QAbstractAnimation.State.Running:
-            old_y,new_y=self.offsets();draw(self.current,old_y);draw(self.incoming,new_y)
-        else:draw(self.current,0)
-        p.restore()
+        if self.task_hint is not None:
+            self.task_hint.paint(p,bounds['detail'])
+        else:
+            p.save();p.setClipRect(bounds['detail']);p.setFont(font(11));p.setPen(QColor(colors['muted']))
+            def draw(text,offset):
+                text=QFontMetrics(p.font()).elidedText(text.replace('\n',' '),Qt.TextElideMode.ElideRight,max(1,self.width()-2))
+                p.drawText(bounds['detail'].translated(0,offset),Qt.AlignmentFlag.AlignVCenter,text)
+            if self.animation.state()==QAbstractAnimation.State.Running:
+                old_y,new_y=self.offsets();draw(self.current,old_y);draw(self.incoming,new_y)
+            else:draw(self.current,0)
+            p.restore()
         if not getattr(self,'row_last',False):
             p.setPen(QColor(colors['track']));p.drawLine(1,self.height()-1,self.width()-1,self.height()-1)
     def mouseMoveEvent(self,event):
