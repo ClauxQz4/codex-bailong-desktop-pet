@@ -3,6 +3,7 @@
 import os
 import unittest
 from unittest.mock import patch
+from unicodedata import name as unicode_name
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -22,7 +23,7 @@ class TaskStatusHintTests(unittest.TestCase):
         label = '正在执行'
         first = scramble_text(label, old, .05)
         self.assertEqual(first[:2], '正在')
-        self.assertTrue(first[2:].isascii())
+        self.assertTrue(all(unicode_name(char).startswith('CJK UNIFIED IDEOGRAPH') for char in first[2:]))
         self.assertNotEqual(first, scramble_text(label, old, .10))
         late = scramble_text(label, old, .44)
         self.assertEqual(late[:3], '正在执')
@@ -30,6 +31,28 @@ class TaskStatusHintTests(unittest.TestCase):
         self.assertEqual(scramble_text(label, old, SCRAMBLE_SECONDS), label)
         self.assertEqual(scramble_text('完！', '', .15), '完！')
         self.assertEqual(scramble_text('字', '', .13), '字')
+
+    def test_mixed_text_preserves_script_case_and_digit_width(self):
+        target = '执行 Build 7３'
+        current = scramble_text(target, '', .05)
+        self.assertEqual(len(current), len(target))
+        self.assertTrue(all(unicode_name(char).startswith('CJK UNIFIED IDEOGRAPH') for char in current[:2]))
+        self.assertEqual(current[2], ' ')
+        self.assertTrue(current[3:8].isascii())
+        self.assertTrue(current[3].isupper() and current[4:8].islower())
+        self.assertIn(current[9], '0123456789')
+        self.assertIn(current[10], '０１２３４５６７８９')
+        self.assertNotEqual(current[9:], target[9:])
+        self.assertEqual(scramble_text(target, '', SCRAMBLE_SECONDS), target)
+
+    def test_other_scripts_keep_their_own_glyphs(self):
+        for target, prefix in (('かな', 'HIRAGANA '), ('カナ', 'KATAKANA '),
+                               ('ｶﾅ', 'HALFWIDTH KATAKANA '), ('한글', 'HANGUL '),
+                               ('Сбор', 'CYRILLIC '), ('عمل', 'ARABIC '), ('٣٤', 'ARABIC-INDIC DIGIT')):
+            with self.subTest(target=target):
+                frame = scramble_text(target, '', .08)
+                self.assertNotEqual(frame, target)
+                self.assertTrue(all(unicode_name(char).startswith(prefix) for char in frame))
 
     def test_scan_is_periodic_and_completion_reveals_the_reference_check(self):
         one, two = dot_levels('scan', .4), dot_levels('scan', 1.3)

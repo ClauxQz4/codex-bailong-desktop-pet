@@ -2,6 +2,8 @@
 
 import math
 import time
+from functools import lru_cache
+from unicodedata import bidirectional, category, decimal, name as unicode_name
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter
@@ -16,7 +18,19 @@ _LIGHT_DOTS = {'think': (26, 29, 28), 'quiet': (26, 29, 28),
 _DARK_DOTS = {'think': (184, 183, 196), 'quiet': (184, 183, 196),
               'scan': (100, 188, 255), 'done': (100, 218, 182)}
 _PHASE = {'thinking': 'think', 'working': 'scan', 'responding': 'scan', 'complete': 'done'}
-_SCRAMBLE_ALPHABET = 'bdfhknpqrsuvxyz'
+_ALPHABETS = {
+    'LATIN': 'bdfhknpqrsuvxyz',
+    'FULLWIDTH LATIN': 'ｂｄｆｈｋｎｐｑｒｓｕｖｘｙｚ',
+    'HAN': '山水日月星辰竹石明光文心玉青秋春白雨',
+    'HIRAGANA': 'かなひふへみめやゆれろこ',
+    'KATAKANA': 'カキサシタニノフミムルレ',
+    'HALFWIDTH KATAKANA': 'ｶｷｻｼﾀﾆﾉﾌﾐﾑﾙﾚ',
+    'HANGUL': '가나다라마바사아자차카타파하',
+    'CYRILLIC': 'бгдклмнпстфхчш',
+    'GREEK': 'βγδεθκλμνπρσφχ',
+    'HEBREW': 'בגדהזטכלמנסעפק',
+    'ARABIC': 'بجدرسكمنهوي',
+}
 SCRAMBLE_SECONDS = .480
 _CHECK = {(2, 1): 0, (3, 2): 1, (4, 1): 2, (5, 0): 3}
 _DOTS = tuple(
@@ -50,8 +64,28 @@ def dot_levels(phase, elapsed, animate=True):
                  for _, _, _, _, d, order in _DOTS)
 
 
+@lru_cache(maxsize=512)
+def scramble_alphabet(letter):
+    """Return replacement glyphs from this character's writing system."""
+    digit = decimal(letter, None)
+    if digit is not None:
+        zero = ord(letter) - digit
+        return ''.join(chr(zero + value) for value in range(10) if value != digit)
+    if not letter.isalpha():
+        return ''
+    label = unicode_name(letter, '')
+    if label.startswith(('CJK UNIFIED IDEOGRAPH', 'CJK COMPATIBILITY IDEOGRAPH')):
+        script = 'HAN'
+    elif label.startswith(('FULLWIDTH LATIN ', 'HALFWIDTH KATAKANA ')):
+        script = ' '.join(label.split(' ', 2)[:2])
+    else:
+        script = label.partition(' ')[0]
+    pool = _ALPHABETS.get(script, '')
+    return (pool.upper() if letter.isupper() else pool).replace(letter, '')
+
+
 def scramble_text(target, previous, elapsed):
-    """Use the reference's 46 ms substitutions and left-to-right settle."""
+    """Cycle matched glyphs every 46 ms before settling from left to right."""
     if elapsed < 0 or elapsed >= SCRAMBLE_SECONDS:
         return target
     step = int(elapsed / .046)
@@ -59,11 +93,9 @@ def scramble_text(target, previous, elapsed):
     result = []
     for index, letter in enumerate(target):
         shared = index < len(previous) and letter == previous[index]
-        if shared or not letter.isalnum() or elapsed >= .130 + .350 * index / span:
-            result.append(letter)
-        else:
-            replacement = _SCRAMBLE_ALPHABET[(step * 9 + index * (5 + step)) % len(_SCRAMBLE_ALPHABET)]
-            result.append(replacement.upper() if letter.isupper() else replacement)
+        unsettled = elapsed < .130 + .350 * index / span
+        pool = scramble_alphabet(letter) if not shared and unsettled else ''
+        result.append(pool[(step * 9 + index * (5 + step)) % len(pool)] if pool else letter)
     return ''.join(result)
 
 
@@ -155,7 +187,9 @@ class TaskStatusHint:
                 dots, gap = 0., 0.
             label = metrics.elidedText(self.text, Qt.TextElideMode.ElideRight, available - dots - gap)
             stops = tuple(metrics.horizontalAdvance(label[:index]) for index in range(len(label) + 1))
-            self._layout = dots, gap, label, stops, (metrics.ascent() - metrics.descent()) / 2
+            shaped = any(category(char).startswith('M') or category(char) == 'Cf'
+                         or bidirectional(char) in ('R', 'AL', 'AN') for char in label)
+            self._layout = dots, gap, label, stops, (metrics.ascent() - metrics.descent()) / 2, shaped
             self._layout_key = key
         return self._layout
 
@@ -167,7 +201,7 @@ class TaskStatusHint:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         font = ui_font(11)
         painter.setFont(font)
-        dots, gap, label, stops, baseline = self._layout_for(slot.width(), font)
+        dots, gap, label, stops, baseline, shaped = self._layout_for(slot.width(), font)
         left, center = slot.x() + 1., slot.center().y()
         now = self._now()
         animate = motion_enabled()
@@ -178,9 +212,9 @@ class TaskStatusHint:
         colors = palette()
         ink = QColor(colors['ink'])
         display = scramble_text(label, self.previous_text, now - self._text_at) if animate else label
-        if display == label:
+        if display == label or shaped:
             painter.setPen(ink)
-            painter.drawText(QPointF(label_x, center + baseline), label)
+            painter.drawText(QPointF(label_x, center + baseline), display)
         else:
             accent = QColor(colors['accentText'])
             for index, glyph in enumerate(display):
